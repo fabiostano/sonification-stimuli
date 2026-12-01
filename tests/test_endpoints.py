@@ -36,6 +36,21 @@ def browser_fixture(path, rows=None):
 
 
 class EndpointArchiveTests(unittest.TestCase):
+    def test_shared_effects_allow_roughness_one_as_reference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "shared.csv"
+            rows = browser_fixture(path)
+            for row in rows:
+                row["manipulation_version"] = "shared-effects-2.0.0"
+                if row["target_characteristic"] != "roughness":
+                    row["setting_roughness_level"] = 1
+            browser_fixture(path, rows)
+            self.assertEqual(len(read_table(path)), len(CONDITIONS))
+            next(row for row in rows if row["target_characteristic"] == "pitch")["setting_roughness_level"] = 3
+            browser_fixture(path, rows)
+            with self.assertRaisesRegex(ValueError, "one-control"):
+                read_table(path)
+
     def test_exact_import_dedup_and_backend_in_combined_csv(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -46,7 +61,7 @@ class EndpointArchiveTests(unittest.TestCase):
             self.assertEqual(first.read_bytes(), original)
             self.assertEqual(archive_browser_csv(source, root / "project-outputs"), first)
             combined, count = combine(root / "project-outputs")
-            self.assertEqual(count, 13)
+            self.assertEqual(count, len(CONDITIONS))
             rows = read_table(combined)
             self.assertTrue(all(row["input_mode"] == "source" for row in rows))
             self.assertTrue(all(row["analysis_backend"] == "browser-pyodide" for row in rows))
@@ -57,14 +72,14 @@ class EndpointArchiveTests(unittest.TestCase):
             expanded = [{**row, "additional_column": ""} for row in read_table(source)]
             browser_fixture(root / "expanded.csv", expanded)
             archive_browser_csv(root / "expanded.csv", root / "project-outputs")
-            self.assertEqual(combine(root / "project-outputs")[1], 13)
+            self.assertEqual(combine(root / "project-outputs")[1], len(CONDITIONS))
 
     def test_incomplete_and_confounded_inputs_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "test.csv"
             rows = browser_fixture(path)
             browser_fixture(path, rows[:-1])
-            with self.assertRaisesRegex(ValueError, "twelve endpoints"):
+            with self.assertRaisesRegex(ValueError, "one reference and ten endpoints"):
                 read_table(path)
             rows[0]["setting_brightness_level"] = 1
             rows[0]["setting_pitch_level"] = 5

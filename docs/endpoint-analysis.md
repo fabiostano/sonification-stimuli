@@ -55,7 +55,7 @@ resynthesizes audio or recalculates psychoacoustic scores. It reads the stored
 measurements and recomputes descriptive differences from each set's reference.
 
 The tidy summary has one row per measurement set × manipulated control × measured
-property (300 rows for the current five sets, six controls and ten properties).
+property (250 rows for five sets, five controls and ten properties).
 It includes raw values, differences, the high-minus-low contrast, percentages,
 settings, activity flags, model backend and sound-level assumption. Missing
 values remain empty. The HTML footer records its source CSV checksum and build

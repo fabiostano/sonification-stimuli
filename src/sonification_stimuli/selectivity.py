@@ -3,14 +3,12 @@ import io
 import math
 
 PROXIES = {"pitch": "f0_hz", "brightness": "sharpness_acum", "roughness": "roughness_asper",
-           "noisiness": "spectral_flatness_100_4000", "pulsation": "envelope_peak_hz",
-           "pulse_depth": "slow_envelope_rms_fraction"}
+           "noisiness": "spectral_flatness_100_4000", "pulsation": "envelope_peak_hz"}
 LOUDNESS = "loudness_sone"
 
 
 def domain_weights(targets):
-    pulses = sum(target in ("pulsation", "pulse_depth") for target in targets)
-    return {target: 1 / pulses if target in ("pulsation", "pulse_depth") else 1 for target in targets}
+    return {target: 1 for target in targets}
 
 
 def complete(cell):

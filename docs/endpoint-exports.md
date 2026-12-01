@@ -24,7 +24,7 @@ CSVs, JSON sidecars and source audio together for publication.
 From the project root, with its virtual environment:
 
 ```sh
-# Shared middle drone + levels 1 and 5 of all six controls (13 rows).
+# Shared middle drone + levels 1 and 5 of all five controls (11 rows).
 .venv/bin/python -m sonification_stimuli.endpoints --drone
 
 # One or several base recordings; first 12 seconds, 60 dB SPL assumption.
@@ -79,7 +79,7 @@ then provide the downloaded file path:
   "$HOME/Downloads/base-endpoint-comparison.csv"
 ```
 
-This validates every complete 13-row set and its one-control endpoint settings,
+This validates every complete 11-row set and its one-control endpoint settings,
 then copies the original CSV **byte for byte** into the project. It does not
 resynthesize audio or recalculate scores. This route does not require Node or the
 optional model packages. An adjacent JSON records the original file path and

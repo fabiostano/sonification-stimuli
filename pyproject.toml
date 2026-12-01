@@ -11,11 +11,13 @@ dependencies = ["numpy>=2.2,<3", "scipy>=1.15,<2", "soundfile>=0.13,<1", "matplo
 
 [project.optional-dependencies]
 analysis = ["mosqito==1.2.1", "pyuff==2.5.1"]
+batch = ["lameenc>=1.7,<2"]
 
 [project.scripts]
 drone = "sonification_stimuli.cli:main"
 endpoint-export = "sonification_stimuli.endpoints:main"
 endpoint-report = "sonification_stimuli.endpoint_report:main"
+stimulus-explorer = "sonification_stimuli.explorer:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

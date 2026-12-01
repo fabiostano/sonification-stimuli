@@ -52,8 +52,14 @@ def percentage(value, reference, unit):
 
 
 def reference_setting(row, target, mode):
+    if row.get("manipulation_version", "").startswith("shared-effects-"):
+        key, unit = {"pitch": ("pitch_shift_semitones", "semitones"), "brightness": ("brightness_tilt_db_oct", "dB/oct"),
+                     "roughness": ("added_fast_am_depth", "depth at 70 Hz"), "noisiness": ("added_noise_hnr_db", "dB HNR"),
+                     "pulsation": ("slow_am_hz", "Hz at fixed 0.25 depth")}[target]
+        value = number(row.get("control_" + key))
+        return f"{value:g} {unit}" if value is not None else "No added noise" if target == "noisiness" else "Reference"
     if mode == "source":
-        return f"{row['control_slow_am_hz']} Hz (inactive)" if target == "pulsation" and row.get("control_slow_am_hz") else "Original"
+        return f"{row['control_slow_am_hz']} Hz at fixed 0.25 depth" if target == "pulsation" and row.get("control_slow_am_hz") else "Reference"
     key, unit = {"pitch": ("fundamental_hz", "Hz"), "brightness": ("harmonic_decay", "decay"),
                  "roughness": ("roughness_depth", "fast AM depth"), "noisiness": ("source_hnr_db", "dB HNR"),
                  "pulsation": ("pulsation_hz", "Hz"), "pulse_depth": ("slow_am_depth", "slow AM depth")}[target]
@@ -79,7 +85,10 @@ def build_dataset(rows):
             model = json.loads(reference.get("model_metadata_json") or "{}")
         except ValueError:
             model = {}
-        model_signature = json.dumps({"scorer": reference.get("scorer_version", ""), "packages": model.get("versions", {})}, sort_keys=True)
+        model_signature = json.dumps({
+            "scorer": reference.get("scorer_version", ""), "packages": model.get("versions", {}),
+            "manipulation_version": reference.get("manipulation_version", ""),
+        }, sort_keys=True)
         set_id = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
         cells = []
         for target in DIMENSIONS:
@@ -106,6 +115,7 @@ def build_dataset(rows):
                 tidy.append(item)
         sets.append({"id": set_id, "label": label, "mode": mode, "backend": backend,
                      "model_version_signature": model_signature,
+                     "manipulation_version": reference.get("manipulation_version", ""),
                      "spl": spl, "created": identity[1], "batch_id": identity[0],
                      "duration_s": number(reference.get("excerpt_duration_s")),
                      "excerpt_start_s": number(reference.get("excerpt_start_s")),
@@ -135,7 +145,8 @@ def overview_png(dataset):
     cmap.set_bad("#e8ecec")
     for index, item in enumerate(sets):
         ax = axes.flat[index]
-        matrix = np.full((12, len(metrics)), np.nan)
+        matrix_rows = 2 * len(dataset["targets"])
+        matrix = np.full((matrix_rows, len(metrics)), np.nan)
         labels = []
         for target_index, target in enumerate(dataset["targets"]):
             for offset, level in enumerate((1, 5)):
@@ -153,9 +164,9 @@ def overview_png(dataset):
                             color="white" if value is not None and active and abs(value) > 65 else "#213436")
         ax.imshow(matrix, cmap=cmap, norm=Normalize(-100, 100), aspect="auto")
         ax.set_xticks(range(len(metrics)), [metric["label"] for metric in metrics], rotation=38, ha="right", fontsize=9)
-        ax.set_yticks(range(12), labels, fontsize=9)
+        ax.set_yticks(range(matrix_rows), labels, fontsize=9)
         ax.set_title(f"{item['label']}\n{item['backend']} · {item['spl']:g} dB SPL assumption\n{item['created']}", fontsize=10, pad=12)
-        for boundary in (1.5, 3.5, 5.5, 7.5, 9.5):
+        for boundary in (value + 1.5 for value in range(0, matrix_rows - 2, 2)):
             ax.axhline(boundary, color="white", linewidth=1.5)
     for ax in list(axes.flat)[len(sets):]:
         ax.set_visible(False)
@@ -173,7 +184,9 @@ def overview_png(dataset):
 def generate_report(csv_path, output_dir=None):
     csv_path = Path(csv_path).resolve()
     output_dir = Path(output_dir).resolve() if output_dir else csv_path.parent
-    dataset, tidy = build_dataset(read_table(csv_path))
+    rows = read_table(csv_path)
+    current = [row for row in rows if row.get("manipulation_version", "") == "shared-effects-2.0.0"]
+    dataset, tidy = build_dataset(current or rows)
     dataset.update({"source_name": csv_path.name, "source_sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
                     "generated_at": datetime.now(timezone.utc).isoformat()})
     from .selectivity import build_selectivity, comparison_png
@@ -181,7 +194,7 @@ def generate_report(csv_path, output_dir=None):
     dataset["selectivity"].update(source_csv_sha256=dataset["source_sha256"], source_csv_name=csv_path.name)
     score_image = comparison_png(dataset["selectivity"])
     image = overview_png(dataset)
-    template = (Path(__file__).parent / "templates/endpoint_report.html").read_text()
+    template = (Path(__file__).parent / "templates/endpoint_report.html").read_text(encoding="utf-8")
     # The JSON is data even if a source filename contains an HTML closing tag.
     payload = json.dumps(dataset, allow_nan=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     html = template.replace("__REPORT_DATA__", payload).replace("__OVERVIEW_PNG__", base64.b64encode(image).decode()).replace("__SELECTIVITY_PNG__", base64.b64encode(score_image).decode())

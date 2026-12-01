@@ -116,9 +116,9 @@ The rounded profile is now the provisional carrier. A 21-stimulus listening set 
 
 ## Web demonstrator
 
-The [Auditory Stimulus Explorer](sites/stimulus-explorer/README.md) now supports live synthesis of all 15,625 combinations of six five-point controls for five characteristics, with separate browser workers for synthesis and MoSQiTo psychoacoustic estimates. Three panels show controls, simultaneous signal views, and model/parameter diagnostics. Pulse frequency and pulse depth are independently adjustable in both tabs. The original 21 Python stimuli and their experimental specification remain in the research project. Loudness, roughness and sharpness estimates use an explicit adjustable reference-SPL assumption, not a hardware calibration. Waveforms, spectra, digital diagnostics, and downloadable reports update with the selected sound. See its README for local serving instructions and model-validation details.
+The [Auditory Stimulus Explorer](sites/stimulus-explorer/README.md) supports 3,125 combinations of five five-point controls, with separate browser workers for synthesis and MoSQiTo psychoacoustic estimates. Pulse depth is fixed at 0.25; pulse frequency is the only pulsation parameter. Noisiness level 1 adds no white noise.
 
-A second Source audio tab accepts a local WAV/MP3 excerpt with a neutral middle reference and exploratory relative effects. Its content-dependent operations are documented separately from the drone's experimental controls.
+A second Source audio tab lists recordings from the project's `stimuli/` folder and applies exploratory relative effects to a selected excerpt. Its content-dependent operations are documented separately from the drone's experimental controls.
 
 ## Endpoint CSVs saved in this project
 
@@ -132,6 +132,24 @@ Browser CSV downloads remain available. Local generation and unchanged browser-C
 
 The local exporter reuses the app's renderer, endpoint design, CSV formatting and Python models. Native and browser results retain separate backend identities and decoding provenance. Importing a browser CSV preserves its original bytes and scores. See [setup, workflow and interpretation](docs/endpoint-exports.md).
 
+Open the local explorer with incremental folder processing:
+
+```sh
+.venv/bin/stimulus-explorer
+```
+
+Before the browser opens, every WAV/MP3 under `stimuli/` without a complete matching cache entry is rendered and analyzed. The 11 manipulated MP3s, CSV, provenance and report data are saved under `outputs/endpoint-comparisons/`; unchanged completed files are skipped.
+
 For low-barrier analysis, open `outputs/endpoint-comparisons/analysis.html` directly in a browser. It includes an interactive change matrix, raw-value comparisons across bases, a Matplotlib overview PNG and a tidy summary CSV. Local exports/imports refresh it automatically. Regenerate it independently with `.venv/bin/python -m sonification_stimuli.endpoint_report`. See [the analysis guide](docs/endpoint-analysis.md).
 
 The report also compares bases using a proposed selectivity score: normalized target benefit minus a weighted RMS penalty for unintended changes, including loudness. An adjustable penalty slider, explicit common/full comparison scope, per-control breakdown and PNG/CSV/JSON exports support inspection. See [the formula and assumptions](docs/base-selectivity.md).
+
+### Adaptive drone endpoints
+
+With current native 60 dB endpoint CSVs for both drone engines and the analysis/batch extras installed, run:
+
+```sh
+python -m sonification_stimuli.adaptive --node /path/to/node
+```
+
+Open `outputs/endpoint-comparisons/adaptive/index.html` to compare and download the standard and optimized low/high audio for each control. The search starts from the current shared-settings drone batches in `outputs/endpoint-comparisons/shared-effects-2.0.0/`, leaves the references unchanged, and saves measurements, recipes and selectivity scores alongside the MP3s. The Explorer and Manipulation checks use the standard recipes.

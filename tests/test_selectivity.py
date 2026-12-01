@@ -65,11 +65,11 @@ class SelectivityTests(unittest.TestCase):
         changed["backend"] = "browser"
         self.assertEqual(len(build_selectivity({"sets": [item, changed]})["cohorts"]), 2)
 
-    def test_pulsation_controls_share_one_domain_and_all_zero_data_is_finite(self):
+    def test_pulsation_control_and_all_zero_data_are_finite(self):
         item = base()
         scales = {key: 2 for key in [*PROXIES.values(), LOUDNESS]}
-        for target in ("pulsation", "pulse_depth"):
-            next(cell for cell in item["cells"] if cell["target"] == target and cell["metric"] == PROXIES[target]).update(level_1=0, level_5=2)
+        target = "pulsation"
+        next(cell for cell in item["cells"] if cell["target"] == target and cell["metric"] == PROXIES[target]).update(level_1=0, level_5=2)
         self.assertAlmostEqual(evaluate_cohort([item], list(PROXIES), scales)["bases"][0]["score"], .1)
         for cell in item["cells"]:
             cell.update(reference=0, level_1=0, level_5=0)

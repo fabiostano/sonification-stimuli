@@ -48,13 +48,10 @@ has `T = C = G = 0`; zero is not an excellent score.
 | Roughness | Daniel–Weber roughness |
 | Noisiness | Spectral flatness, 100–4,000 Hz |
 | Pulse frequency | Dominant slow-envelope rate |
-| Pulse depth | Slow-envelope RMS fraction |
 
-Each domain has weight 1. When pulse frequency and depth are both included, each
-has weight 0.5 so pulsation does not receive two votes in the overall score. If
-only one is included, it has weight 1. Loudness has weight 1 in every coupling
-penalty. The overall score is the domain-weighted mean of the per-control scores.
-The same domain balancing applies to off-target proxy weights.
+Each of the five controls has weight 1. Loudness has weight 1 in every coupling
+penalty. The overall score is the equally weighted mean of the per-control scores.
+The same weighting applies to off-target proxy weights.
 
 Centroid, digital RMS and crest factor remain available for inspection in the
 original report but do not enter this index. Adding more correlated proxies would
@@ -75,7 +72,7 @@ depth**. Pitch and pulse frequency are excluded because some periodicity/envelop
 rate estimates are unavailable. This is a four-control comparison, not a score for
 the complete original protocol.
 
-**Full protocol** requires all six controls and all required proxies. A missing
+**Full protocol** requires all five current controls and all required proxies. A missing
 value makes the affected control score unavailable; an incomplete set does not
 receive an overall score. Coverage and missing proxy names are retained. Missing
 values are never replaced by zero and incomplete sets are never averaged as if

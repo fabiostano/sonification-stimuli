@@ -4,6 +4,7 @@ import unittest
 
 from sonification_stimuli.endpoint_report import build_dataset, percentage
 from sonification_stimuli.endpoints import CONDITIONS, DIMENSIONS
+from sonification_stimuli.selectivity import build_selectivity
 
 
 def sample_rows(batch="one", backend="native-cpython"):
@@ -26,7 +27,7 @@ class EndpointReportTests(unittest.TestCase):
         low.update(f0_hz="100", loudness_sone="1", steady_rms_dbfs="-23")
         high.update(f0_hz="300", roughness_asper=".1")
         dataset, tidy = build_dataset(rows)
-        self.assertEqual(len(tidy), 60)
+        self.assertEqual(len(tidy), len(DIMENSIONS) * len(dataset["metrics"]))
         pitch = next(cell for cell in tidy if cell["target"] == "pitch" and cell["metric"] == "f0_hz")
         self.assertEqual((pitch["reference"], pitch["delta_1"], pitch["percent_1"], pitch["contrast_5_minus_1"]), (200, -100, -50, 200))
         rms = next(cell for cell in tidy if cell["target"] == "pitch" and cell["metric"] == "steady_rms_dbfs")
@@ -58,6 +59,13 @@ class EndpointReportTests(unittest.TestCase):
         rows[0]["assumed_reference_spl_db"] = "65"
         with self.assertRaisesRegex(ValueError, "mixes"):
             build_dataset(rows)
+
+    def test_shared_effects_are_grouped_apart_from_earlier_recipes(self):
+        current = sample_rows("current")
+        for row in current:
+            row["manipulation_version"] = "shared-effects-2.0.0"
+        dataset, _ = build_dataset(sample_rows() + current)
+        self.assertEqual(len(build_selectivity(dataset)["cohorts"]), 2)
 
 
 if __name__ == "__main__":

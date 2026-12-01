@@ -24,12 +24,94 @@ import soundfile as sf
 PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT_SITE = PROJECT / "sites/stimulus-explorer"
 DEFAULT_OUTPUT = PROJECT / "outputs/endpoint-comparisons"
-DIMENSIONS = ("pitch", "brightness", "roughness", "noisiness", "pulsation", "pulse_depth")
+DIMENSIONS = ("pitch", "brightness", "roughness", "noisiness", "pulsation")
 CONDITIONS = {("reference", 3)} | {(key, level) for key in DIMENSIONS for level in (1, 5)}
 
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def encode_mp3(wav_path, destination):
+    """Encode a rendered mono WAV without changing the samples used for analysis."""
+    destination = Path(destination)
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav_path),
+                        "-codec:a", "libmp3lame", "-b:a", "192k", str(destination)], check=True)
+        return
+    try:
+        import lameenc
+    except ImportError as error:
+        raise ValueError("Saving MP3s requires ffmpeg on PATH or `python -m pip install '.[batch]'`") from error
+    samples, sample_rate = sf.read(wav_path, dtype="int16", always_2d=False)
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(192)
+    encoder.set_in_sample_rate(sample_rate)
+    encoder.set_channels(1)
+    encoder.set_quality(2)
+    atomic_write(destination, encoder.encode(np.asarray(samples, dtype="<i2").tobytes()) + encoder.flush())
+
+
+def job_fingerprint(source, args):
+    code = ["source-audio.mjs", "endpoint-audit.mjs", "psychoacoustics.py"]
+    return {
+        "cache_version": 1,
+        "source_file": str(Path(source).resolve()),
+        "source_sha256": sha256(source),
+        "start_s": args.start,
+        "duration_s": args.duration,
+        "assumed_spl_db": args.assumed_spl,
+        "save_mp3s": True,
+        "code_sha256": {name: sha256(args.site_directory / "dist" / name) for name in code},
+    }
+
+
+def drone_job_fingerprint(algorithm, args):
+    dist = args.site_directory / "dist"
+    live_path = dist / "data" / "live.json"
+    live = json.loads(live_path.read_text(encoding="utf-8"))
+    noise_path = dist / live["noise"]["url"]
+    code = ["synthesis.mjs", "explorer-drone.mjs", "source-audio.mjs", "endpoint-audit.mjs", "psychoacoustics.py"]
+    return {
+        "cache_version": 1,
+        "input_mode": "drone",
+        "algorithm": algorithm,
+        "assumed_spl_db": args.assumed_spl,
+        "save_mp3s": True,
+        "live_sha256": sha256(live_path),
+        "noise_sha256": sha256(noise_path),
+        "code_sha256": {name: sha256(dist / name) for name in code},
+    }
+
+
+def cache_path(output, fingerprint):
+    digest = hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
+    return Path(output) / ".batch-cache" / f"{digest}.json"
+
+
+def completed_job(output, fingerprint):
+    marker = cache_path(output, fingerprint)
+    if not marker.is_file():
+        return None
+    try:
+        record = json.loads(marker.read_text())
+        for artifact in record["artifacts"]:
+            path = Path(output) / artifact["path"]
+            if not path.is_file() or sha256(path) != artifact["sha256"]:
+                return None
+        return record
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_job_marker(output, fingerprint, paths):
+    output = Path(output).resolve()
+    artifacts = [{"path": str(Path(path).resolve().relative_to(output)), "sha256": sha256(path)} for path in paths]
+    record = {"fingerprint": fingerprint, "artifacts": artifacts,
+              "completed_at_utc": datetime.now(timezone.utc).isoformat()}
+    atomic_write(cache_path(output, fingerprint), (json.dumps(record, indent=2) + "\n").encode())
+    return record
 
 
 def read_table(path):
@@ -53,14 +135,20 @@ def read_table(path):
                 raise ValueError("invalid WAV checksum")
             if row.get("input_mode", "source") not in ("source", "drone"):
                 raise ValueError("invalid input mode")
-            for index, dimension in enumerate(DIMENSIONS):
-                if int(row[f"setting_{dimension}_level"]) != (condition[1] if condition[0] == dimension else 3):
+            roughness_at_one = (
+                row.get("manipulation_version", "").startswith("shared-effects-")
+                or row.get("source_effects_version") == "source-effects-1.3.0"
+            )
+            for dimension in DIMENSIONS:
+                reference_level = 1 if dimension == "roughness" and roughness_at_one else 3
+                expected = condition[1] if condition[0] == dimension else reference_level
+                if int(row[f"setting_{dimension}_level"]) != expected:
                     raise ValueError("not a one-control endpoint condition")
         except (KeyError, ValueError) as error:
             raise ValueError(f"{path}: invalid endpoint row: {error}") from error
         groups.setdefault((row["batch_id"], row["created_at_utc"]), []).append(condition)
-    if not groups or any(len(values) != 13 or set(values) != CONDITIONS for values in groups.values()):
-        raise ValueError(f"{path}: each measurement set must have one reference and twelve endpoints")
+    if not groups or any(set(values) != CONDITIONS for values in groups.values()):
+        raise ValueError(f"{path}: each measurement set must have one reference and ten endpoints")
     return rows
 
 
@@ -86,10 +174,21 @@ def inferred_backend(row):
     return {"Pyodide": "browser-pyodide", "CPython": "native-cpython"}.get(engine, "imported-unknown")
 
 
+def is_legacy_export(path):
+    """Return true for the retired six-parameter endpoint schema."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if "setting_pulse_depth_level" not in (reader.fieldnames or []):
+            return False
+        return any(row.get("setting_pulse_depth_level", "").strip() for row in reader)
+
+
 def combine(output):
-    """Rebuild the project table; preserve reruns and deduplicate exact imports."""
+    """Rebuild the five-parameter project table and deduplicate exact imports."""
     measurements = {}
     for path in sorted(Path(output).glob("*-endpoints-*.csv")):
+        if is_legacy_export(path):
+            continue
         for original in read_table(path):
             row = dict(original)
             row.setdefault("input_mode", "source")  # Historical browser source tables.
@@ -182,7 +281,7 @@ def load_scorer(site):
 def generate(mode, source, args, node, scorer):
     now = datetime.now(timezone.utc)
     run_id = now.strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid.uuid4().hex[:8]
-    label = "drone" if mode == "drone" else "source-" + "".join(c if c.isascii() and (c.isalnum() or c in "-_") else "_" for c in source.stem)[:60]
+    label = f"drone-{args.drone_algorithm}" if mode == "drone" else "source-" + "".join(c if c.isascii() and (c.isalnum() or c in "-_") else "_" for c in source.stem)[:60]
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="endpoint-export-") as temporary:
@@ -191,6 +290,8 @@ def generate(mode, source, args, node, scorer):
                    "work_directory": str(work), "reports_file": str(work / "reports.json"),
                    "models_file": str(work / "models.json"), "csv_file": str(work / "endpoints.csv"),
                    "created_at": now.isoformat(), "run_id": run_id, "assumed_spl_db": args.assumed_spl}
+        if mode == "drone":
+            request["algorithm"] = args.drone_algorithm
         if source is not None:
             samples, request["metadata"], request["decode"] = decode_source(source, args.start, args.duration)
             request["samples_file"] = str(work / "source.f64")
@@ -204,7 +305,7 @@ def generate(mode, source, args, node, scorer):
         for index, item in enumerate(report["reports"]):
             stimulus = item["stimulus"]
             digest = stimulus["sha256_wav"]
-            print(f"{label}: {index + 1}/13 {item['condition']['target']} level {item['condition']['level']}", flush=True)
+            print(f"{label}: {index + 1}/{len(report['reports'])} {item['condition']['target']} level {item['condition']['level']}", flush=True)
             if digest not in cache:
                 samples, fs = sf.read(item["wav_path"], dtype="float64")
                 if sha256(item["wav_path"]) != digest:
@@ -229,23 +330,39 @@ def generate(mode, source, args, node, scorer):
                     "python": platform.python_version(), "assumed_reference_spl_db": args.assumed_spl,
                     "code_sha256": {name: sha256(args.site_directory / "dist" / name) for name in
                                     ("synthesis.mjs", "source-audio.mjs", "endpoint-audit.mjs", "psychoacoustics.py")}}
+        saved_audio = []
         if args.save_wavs:
             wav_directory = output / (destination.stem + "-wavs")
-            wav_directory.mkdir()
+            wav_directory.mkdir(exist_ok=True)
             for item in report["reports"]:
                 condition = item["condition"]
-                shutil.copyfile(item["wav_path"], wav_directory / f"{condition['target']}-{condition['level']}.wav")
+                saved = wav_directory / f"{condition['target']}-{condition['level']}.wav"
+                shutil.copyfile(item["wav_path"], saved)
+                saved_audio.append(saved)
             manifest["wav_directory"] = wav_directory.name
+        if args.save_mp3s:
+            mp3_directory = output / (destination.stem + "-mp3s")
+            mp3_directory.mkdir(exist_ok=True)
+            for item in report["reports"]:
+                condition = item["condition"]
+                saved = mp3_directory / f"{condition['target']}-{condition['level']}.mp3"
+                encode_mp3(item["wav_path"], saved)
+                saved_audio.append(saved)
+            manifest["mp3_directory"] = mp3_directory.name
         atomic_write(destination, (work / "endpoints.csv").read_bytes())
         atomic_write(destination.with_suffix(".json"), (json.dumps(manifest, indent=2) + "\n").encode())
         print(f"Saved {destination}", flush=True)
-        return destination
+        return destination, [destination, destination.with_suffix(".json"), *saved_audio]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--drone", action="store_true", help="Export the app's shared drone reference and endpoints")
+    parser.add_argument("--drone-algorithm", choices=("classic", "resonant"), default="classic",
+                        help="Drone synthesis engine for --drone (default: classic)")
     parser.add_argument("--source", nargs="+", action="extend", type=Path, default=[], help="Local WAV/MP3 files; first 12 seconds by default")
+    parser.add_argument("--stimuli-folder", nargs="+", action="extend", type=Path, default=[],
+                        help="Recursively process missing WAV/MP3 files and cache complete results")
     parser.add_argument("--import-csv", nargs="+", action="extend", type=Path, default=[], help="Archive exact browser-downloaded CSVs; no Node/models required")
     parser.add_argument("--start", type=float, default=0, help="Source excerpt start in seconds")
     parser.add_argument("--duration", type=float, help="Source excerpt duration, 4–30 seconds; does not change drone duration")
@@ -253,8 +370,18 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--site-directory", type=Path, default=DEFAULT_SITE)
     parser.add_argument("--node", type=Path, help="Node.js binary (PATH or project .tools/node/bin/node by default)")
-    parser.add_argument("--save-wavs", action="store_true", help="Also keep the 13 exact WAVs scored per base")
+    parser.add_argument("--save-wavs", action="store_true", help="Also keep the 11 exact WAVs scored per base")
+    parser.add_argument("--save-mp3s", action="store_true", help="Also keep the 11 exact manipulated MP3s per base")
+    parser.add_argument("--force", action="store_true", help="Reprocess folder files even when matching cached artifacts are complete")
     args = parser.parse_args(argv)
+    folder_sources = []
+    for folder in args.stimuli_folder:
+        if not folder.is_dir():
+            parser.error(f"Stimuli folder not found: {folder}")
+        folder_sources.extend(path for path in sorted(folder.rglob("*")) if path.suffix.lower() in (".wav", ".mp3"))
+    args.source.extend(folder_sources)
+    if folder_sources:
+        args.save_mp3s = True
     if not (args.drone or args.source or args.import_csv):
         args.drone = True
     if not math.isfinite(args.assumed_spl) or not 40 <= args.assumed_spl <= 80:
@@ -266,10 +393,23 @@ def main(argv=None):
                 raise ValueError("Native generation requires Node.js 22 on PATH, in .tools/node/bin/node, or via --node")
             scorer = load_scorer(args.site_directory)
             if args.drone:
-                generate("drone", None, args, node, scorer)
+                fingerprint = drone_job_fingerprint(args.drone_algorithm, args)
+                existing = None if args.force else completed_job(args.output_dir, fingerprint)
+                if existing:
+                    print(f"Skipped drone-{args.drone_algorithm}: matching analysis and MP3 artifacts are complete", flush=True)
+                else:
+                    _, artifacts = generate("drone", None, args, node, scorer)
+                    save_job_marker(args.output_dir, fingerprint, artifacts)
                 combine(args.output_dir)
             for source in args.source:
-                generate("source", source, args, node, scorer)
+                fingerprint = job_fingerprint(source, args) if source in folder_sources else None
+                existing = None if args.force or fingerprint is None else completed_job(args.output_dir, fingerprint)
+                if existing:
+                    print(f"Skipped {source}: matching analysis and MP3 artifacts are complete", flush=True)
+                    continue
+                _, artifacts = generate("source", source, args, node, scorer)
+                if fingerprint is not None:
+                    save_job_marker(args.output_dir, fingerprint, artifacts)
                 combine(args.output_dir)
         for source in args.import_csv:
             print(f"Archived {archive_browser_csv(source, args.output_dir)}", flush=True)
